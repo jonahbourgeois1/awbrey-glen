@@ -11,6 +11,7 @@
   button { color: #eee; background: #1c2430; border: 1px solid #3d4d66; border-radius: 6px; font: inherit; padding: 0.25rem 0.8rem; cursor: pointer; }
   button.on { background: #2a4a28; border-color: #6d6; }
   button:disabled { opacity: 0.35; cursor: default; }
+  #headCount { color: #ccc; }
   #stage { position: relative; height: calc(100% - 3.2rem); background: #000; }
   #view { position: absolute; inset: 0; width: 100%; height: 100%; }
   #orthoView { display: none; position: absolute; inset: 0; z-index: 2; overflow: hidden; background: #000; touch-action: none; cursor: grab; }
@@ -21,6 +22,7 @@
   #pins i { position: absolute; width: 11px; height: 11px; margin: -6px 0 0 -6px; border-radius: 50%; box-sizing: border-box; }
   #pins i.dot { background: #fff; border: 2px solid #111; }
   #pins i.x { background: transparent; border: 2px solid #ffe14a; }
+  #pins i.sprinkler { background: transparent; border: 2px solid #d5d5d5; width: 9px; height: 9px; margin: -5px 0 0 -5px; }
   #pins i.head { background: #ffe14a; border: 2px solid #111; }
   #pins i.valve { background: #e23b3b; border: 2px solid #111; }
   #err { padding: 1.5rem; }
@@ -34,6 +36,7 @@
   <button id="dotBtn" type="button" disabled>Dots</button>
   <button id="xBtn" type="button" disabled>X</button>
   <button id="headBtn" type="button" disabled>Heads</button>
+  <span id="headCount" hidden></span>
   <button id="valveBtn" type="button" disabled>Valves</button>
 </div>
 <div id="stage">
@@ -70,6 +73,7 @@ const dotBtn = document.getElementById("dotBtn");
 const xBtn = document.getElementById("xBtn");
 const headBtn = document.getElementById("headBtn");
 const valveBtn = document.getElementById("valveBtn");
+const headCount = document.getElementById("headCount");
 
 function fail(message) {
   err.hidden = false;
@@ -122,13 +126,16 @@ controls.enableDamping = true;
 const dotGroup = new THREE.Group();
 const xGroup = new THREE.Group();
 const headGroup = new THREE.Group();
+const sprinklerGroup = new THREE.Group();
 const valveGroup = new THREE.Group();
 dotGroup.visible = false;
 xGroup.visible = false;
 headGroup.visible = false;
+sprinklerGroup.visible = false;
 valveGroup.visible = false;
 scene.add(dotGroup);
 scene.add(xGroup);
+scene.add(sprinklerGroup);
 scene.add(headGroup);
 scene.add(valveGroup);
 
@@ -202,15 +209,20 @@ function layoutPins() {
     return;
   }
   pinLayer.style.display = "block";
-  const points = pinData[pinMode] || [];
-  const kind = { x: "x", heads: "head", valves: "valve" }[pinMode] || "dot";
   const html = [];
-  for (let i = 0; i < points.length; i++) {
-    const easting = points[i][0];
-    const northing = points[i][1];
-    const x = (easting - frameInfo.west) / frameInfo.gsdX / frameInfo.w * 100;
-    const y = (frameInfo.north - northing) / frameInfo.gsdY / frameInfo.h * 100;
-    html.push('<i class="' + kind + '" style="left:' + x.toFixed(2) + '%;top:' + y.toFixed(2) + '%"></i>');
+  function pushPins(points, kind) {
+    for (let i = 0; i < points.length; i++) {
+      const x = (points[i][0] - frameInfo.west) / frameInfo.gsdX / frameInfo.w * 100;
+      const y = (frameInfo.north - points[i][1]) / frameInfo.gsdY / frameInfo.h * 100;
+      html.push('<i class="' + kind + '" style="left:' + x.toFixed(2) + '%;top:' + y.toFixed(2) + '%"></i>');
+    }
+  }
+  if (pinMode === "heads") {
+    pushPins(pinData.sprinklers || [], "sprinkler");
+    pushPins(pinData.heads || [], "head");
+  } else {
+    const kind = { x: "x", valves: "valve" }[pinMode] || "dot";
+    pushPins(pinData[pinMode] || [], kind);
   }
   pinLayer.innerHTML = html.join("");
 }
@@ -257,17 +269,31 @@ orthoView.addEventListener("dblclick", function () {
   placeOrtho();
 });
 
+function updateHeadCount() {
+  const heads = pinData.heads || [];
+  const sprinklers = pinData.sprinklers || [];
+  const total = sprinklers.length || heads.length;
+  if (!total) {
+    headCount.hidden = true;
+    return;
+  }
+  headCount.hidden = pinMode !== "heads";
+  headCount.textContent = heads.length + " identified / " + total + " sprinklers";
+}
+
 function setPins(mode) {
   if (pinMode === mode) mode = "";
   pinMode = mode;
   dotGroup.visible = mode === "dots";
   xGroup.visible = mode === "x";
   headGroup.visible = mode === "heads";
+  sprinklerGroup.visible = mode === "heads";
   valveGroup.visible = mode === "valves";
   dotBtn.classList.toggle("on", mode === "dots");
   xBtn.classList.toggle("on", mode === "x");
   headBtn.classList.toggle("on", mode === "heads");
   valveBtn.classList.toggle("on", mode === "valves");
+  updateHeadCount();
   layoutPins();
 }
 dotBtn.addEventListener("click", function () { setPins("dots"); });
@@ -276,10 +302,10 @@ headBtn.addEventListener("click", function () { setPins("heads"); });
 valveBtn.addEventListener("click", function () { setPins("valves"); });
 
 function addMarkers(group, points, kind) {
-  const color = kind === "valve" ? 0xe23b3b : (kind === "dot" ? 0xffffff : 0xffe14a);
+  const color = kind === "valve" ? 0xe23b3b : (kind === "dot" ? 0xffffff : (kind === "sprinkler" ? 0xd5d5d5 : 0xffe14a));
   const material = new THREE.MeshBasicMaterial({ color: color, depthTest: false });
-  const geometry = kind === "x"
-    ? new THREE.TorusGeometry(1.15, 0.22, 6, 16)
+  const geometry = kind === "x" || kind === "sprinkler"
+    ? new THREE.TorusGeometry(kind === "sprinkler" ? 0.9 : 1.15, 0.18, 6, 16)
     : new THREE.SphereGeometry(0.7, 8, 6);
   const down = new THREE.Vector3(0, 0, -1);
   const ray = new THREE.Raycaster();
@@ -298,24 +324,27 @@ function addMarkers(group, points, kind) {
 }
 
 function markersReady() {
-  if (!modelCenter || !frameInfo || dotGroup.children.length || xGroup.children.length || headGroup.children.length || valveGroup.children.length) return;
+  if (!modelCenter || !frameInfo || dotGroup.children.length || xGroup.children.length || headGroup.children.length || sprinklerGroup.children.length || valveGroup.children.length) return;
   addMarkers(dotGroup, pinData.dots || [], "dot");
   addMarkers(xGroup, pinData.x || [], "x");
+  addMarkers(sprinklerGroup, pinData.sprinklers || [], "sprinkler");
   addMarkers(headGroup, pinData.heads || [], "head");
   addMarkers(valveGroup, pinData.valves || [], "valve");
 }
 
 if (folder) {
-  fetch(folder + "frame.json").then(function (r) { return r.json(); }).then(function (data) {
+  fetch(folder + "frame.json", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (data) {
     frameInfo = data;
+    updateHeadCount();
     markersReady();
   }).catch(function () { fail("The photo position did not load."); });
-  fetch(folder + "pins.json").then(function (r) { return r.json(); }).then(function (data) {
+  fetch(folder + "pins.json", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (data) {
     pinData = data;
     dotBtn.disabled = !(data.dots && data.dots.length);
     xBtn.disabled = !(data.x && data.x.length);
     headBtn.disabled = !(data.heads && data.heads.length);
     valveBtn.disabled = !(data.valves && data.valves.length);
+    updateHeadCount();
     markersReady();
   }).catch(function () {});
   const draco = new DRACOLoader();
